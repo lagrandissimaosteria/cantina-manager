@@ -7673,6 +7673,14 @@ async function _syncSettings(){
 // Converte numero telefono in formato wa.me (solo cifre + eventuale +)
 function _waNum(tel){ return (tel||"").replace(/[\s\-().]/g,""); }
 
+// Formato bottiglia nella stampa ordini vino: dalla riga ordine, fallback alla
+// scheda vino per gli ordini storici salvati senza formato.
+function _ordFmtVino(r){
+  const w=r&&r.wineId?wines.find(x=>x.id===r.wineId):null;
+  const f=(r&&r.formato!=null&&r.formato!=="")?r.formato:(w&&w.formato);
+  const v=parseFloat(f)||0.75;
+  return w&&w.sfuso?"Sfuso "+v+"L":_formatoLabel(v);
+}
 function stampaOrdine(id) {
   const o = _getOrdineById(id);
   if(!o){ notify("Salva prima l'ordine per stamparlo","err"); return; }
@@ -7714,6 +7722,7 @@ function stampaOrdine(id) {
       <td>${h(r.tipologia||'—')}</td>
       <td>${h(_ordFmtLabel(_pc,r.formato))}</td>`:`<td>${h(r.vitigni||'—')}</td>
       <td style="text-align:center">${h(r.annata||'—')}</td>
+      <td>${h(_ordFmtVino(r))}</td>
       <td>${h(r.tipologia||'—')}</td>
       <td>${h(r.regione||'—')}</td>`}
       <td>${h(r.nazione||'—')}</td>
@@ -7727,7 +7736,7 @@ function stampaOrdine(id) {
   }).join("");
 
   const scontoColHead = showExtraCol ? `<th class="c">Sc.%</th><th class="r">Netto riga</th>` : '';
-  const colspan=showExtraCol?14:12;
+  const colspan=(showExtraCol?14:12)+(_pc?0:1); // +1: colonna Formato nei vini
   const scontoTfootRows = hasAnyDiscount ? `
     <tr style="background:#fff8e1">
       <td colspan="${colspan-2}" style="text-align:right;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#888">Sconti totali (righe + ordine)</td>
@@ -7792,7 +7801,7 @@ function stampaOrdine(id) {
     <thead><tr>
       ${_pc?`<th>${h(ORD_COLS[_pc][0][1])}</th><th>${h(ORD_COLS[_pc][1][1])}</th><th>Età</th>
       <th class="c">% vol</th><th>${_pc==="birre"?"Stile":"Tipologia"}</th><th>Formato</th><th>Nazione</th>`:`<th>Produttore</th><th>Nome Vino</th><th>Vitigni</th>
-      <th class="c">Annata</th><th>Tipologia</th><th>Regione</th><th>Nazione</th>`}
+      <th class="c">Annata</th><th>Formato</th><th>Tipologia</th><th>Regione</th><th>Nazione</th>`}
       <th class="r">P.Acq excl.</th><th class="c">IVA</th><th class="r">P.Acq+IVA</th>
       <th class="c">Qty</th><th class="r">Totale lordo</th>${scontoColHead}
     </tr></thead>
