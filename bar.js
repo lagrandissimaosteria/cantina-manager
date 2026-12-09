@@ -6,6 +6,8 @@
      t:"p" prodotto  {key,cat,nome,produttore,formato,tipo,unita,dosi(teoriche),dosecl,resa%,uso,prezzo,prezzoPiccola,costoNetto,scortaMin,attivo}
      t:"m" uscita    {data,pid,tipo:"auto"|"vend",causale,qty,taglia?,cl?,ric?,fonte?,lotto?,note}
      t:"c" conta     {data,pid,pezzi}
+     t:"t" trasferimento tra locali {data,pid,pz(+entrata/−uscita),transferId,controparte,note,line}
+           costo-neutro: muove la giacenza ma NON è acquisto né consumo
      t:"k" cocktail  {nome,prezzo,ingr:[{lbl,pid,cl}],extra(€ IVA escl.)}
    Carichi: DERIVATI dagli ordini bar "caricato". Gli ordini "attesa" mostrano il prodotto (in arrivo) ma non
    toccano giacenze né conte: niente doppie registrazioni alla ricezione.
@@ -216,14 +218,16 @@ function _barGiac(ix, D){
   const after = d => from ? d>from : true;
   let g = base;
   ix.car.forEach(c=>{ if(c.data<=D && after(c.data)) g+=c.pezzi; });
+  (ix.tr||[]).forEach(t=>{ if(t.data<=D && after(t.data)) g+=parseFloat(t.pz)||0; });
   ix.mov.forEach(m=>{ if(m.data<=D && after(m.data)) g-=_barMovPz(m,ix.p); });
   return { g, conta: from };
 }
 function _barIndex(prods){
   const car = _barCarichi(), byId = new Map(prods.map(p=>[p.id,p])), byKey = new Map(prods.map(p=>[p.key,p]));
-  const ix = new Map(prods.map(p=>[p.id,{ p, car:[], mov:[], conte:[] }]));
+  const ix = new Map(prods.map(p=>[p.id,{ p, car:[], mov:[], conte:[], tr:[] }]));
   car.forEach(c=>{ const p=byKey.get(c.key); if(p) ix.get(p.id).car.push(c); });
-  bar.forEach(x=>{ if((x.t==="m"||x.t==="c") && byId.has(x.pid)) ix.get(x.pid)[x.t==="m"?"mov":"conte"].push(x); });
+  bar.forEach(x=>{ if((x.t==="m"||x.t==="c") && byId.has(x.pid)) ix.get(x.pid)[x.t==="m"?"mov":"conte"].push(x);
+    else if(x.t==="t" && !x.deleted && byId.has(x.pid)) ix.get(x.pid).tr.push(x); });
   return ix;
 }
 function _barStats(da, a){
@@ -234,19 +238,21 @@ function _barStats(da, a){
     if(p.inArrivo && !i.mov.length && !i.conte.length) return;
     const gi = _barGiac(i, pre), gf = _barGiac(i, a);
     const carP = i.car.filter(c=>c.data>=da&&c.data<=a), car = carP.reduce((s,c)=>s+c.pezzi,0);
+    // Trasferimenti: spostano giacenza ma non sono né acquisto né consumo
+    const tr = (i.tr||[]).filter(t=>t.data>=da&&t.data<=a).reduce((s,t)=>s+(parseFloat(t.pz)||0),0);
     const acqNet = carP.reduce((s,c)=>s+c.costoNet,0), acqLordo = carP.reduce((s,c)=>s+c.costoLordo,0);
     const mv = i.mov.filter(m=>m.data>=da&&m.data<=a), mvV = mv.filter(m=>m.tipo==="vend");
     const auto = mv.filter(m=>m.tipo==="auto").reduce((s,m)=>s+_barMovPz(m,p),0);
     const vend = mvV.reduce((s,m)=>s+_barMovPz(m,p),0);
-    const consumo = gi.g + car - gf.g;
+    const consumo = gi.g + car + tr - gf.g;
     const nonReg = consumo - auto - vend;
-    if(!car && !auto && !vend && Math.abs(consumo)<1e-9 && Math.abs(gf.g)<1e-9) return;
+    if(!car && !tr && !auto && !vend && Math.abs(consumo)<1e-9 && Math.abs(gf.g)<1e-9) return;
     // Ricavo netto: vendite da cassa se ci sono (allora il "non registrato" è scarto/ammanco), altrimenti stima dal consumo
     let ricavo, stimato = false;
     if(mvV.length) ricavo = _barNet(mvV.reduce((s,m)=>s+_barMovRic(m,p),0));
     else { stimato = true; const est = Math.max(0, consumo - auto);
       ricavo = _barCock(p) ? est*(parseFloat(p.formato)||0)*100*(p.resa/100)*_barRicPerCl(p.id,pById) : est*p.dosi*_barNet(p.prezzo); }
-    rows.push({ p, gi:gi.g, gf:gf.g, contaFin:gf.conta, car, acqNet, acqLordo, auto, vend, consumo, nonReg, stimato, cassa:mvV.length>0,
+    rows.push({ p, gi:gi.g, gf:gf.g, contaFin:gf.conta, car, tr, acqNet, acqLordo, auto, vend, consumo, nonReg, stimato, cassa:mvV.length>0,
       cConsumo: consumo*p.costoNet, cAuto: auto*p.costoNet, ricavo, valFin: Math.max(0,gf.g)*p.costoNet });
   });
   return rows;
@@ -314,7 +320,7 @@ function _barRiepilogo(catSel){
     <table style="width:100%;border-collapse:collapse;font-size:12.5px;min-width:900px"><thead><tr>${th("Prodotto","left")}${th("Giac. iniz.")}${th("Carichi")}${th("Giac. fin.")}${th("Consumo")}${th("Autocons.")}${th("Venduto cassa")}${th("Scarto")}${th("Costo consumo")}${th("Ricavo")}</tr></thead><tbody>
     ${rows.length? rows.sort((x,y)=>y.cConsumo-x.cConsumo).map(r=>`<tr style="border-top:1px solid var(--border)">
       <td style="padding:6px 8px">${_barCatDot(r.p.cat)}${h(r.p.nome)}${r.p.produttore?` <span style="color:var(--txt4)">· ${h(r.p.produttore)}</span>`:""}${r.contaFin?"":` <span style="color:var(--orange);font-size:10px">teorica</span>`}${!r.p.prezzo&&!_barCock(r.p)?` <span style="color:var(--red);font-size:10px">senza prezzo</span>`:""}${_barCock(r.p)?` <span style="color:var(--txt4);font-size:10px">nei cocktail</span>`:""}</td>
-      <td style="text-align:right;padding:6px 8px">${_barPz(r.gi)}</td><td style="text-align:right;padding:6px 8px">${_barPz(r.car)}</td><td style="text-align:right;padding:6px 8px">${_barPz(r.gf)}</td>
+      <td style="text-align:right;padding:6px 8px">${_barPz(r.gi)}</td><td style="text-align:right;padding:6px 8px">${_barPz(r.car)}${r.tr?`<div style="font-size:10px;color:#5AC8FA" title="Trasferimenti tra locali: spostano la giacenza, non sono acquisti">${r.tr>0?"+":"−"}${_barPz(Math.abs(r.tr))} trasf.</div>`:""}</td><td style="text-align:right;padding:6px 8px">${_barPz(r.gf)}</td>
       <td style="text-align:right;padding:6px 8px">${_barPz(r.consumo)}</td><td style="text-align:right;padding:6px 8px">${_barPz(r.auto)}</td><td style="text-align:right;padding:6px 8px">${r.cassa?_barPz(r.vend):"—"}</td>
       <td style="text-align:right;padding:6px 8px;color:${r.cassa&&r.nonReg>0.01?"var(--red)":"var(--txt3)"}">${r.cassa?_barPz(r.nonReg):"—"}</td>
       <td style="text-align:right;padding:6px 8px">${fmt(r.cConsumo)}</td><td style="text-align:right;padding:6px 8px">${fmt(r.ricavo)}${r.stimato?` <span style="color:var(--txt4);font-size:10px">stima</span>`:""}</td></tr>`).join("")
@@ -690,13 +696,60 @@ async function barNuovoProd(){
 }
 
 // ─── Trasferimenti: schede prodotto bar tra locali ───────────────────────────
-// Viaggia SOLO l'anagrafica (categoria, nome, produttore, formato, tipologia, età, % vol, uso, fornitore).
-// Niente giacenza, costi o prezzi di vendita: ogni locale ha i propri (CONFIG barPrezzi, ordini).
+// Viaggia l'anagrafica (categoria, nome, produttore, formato, tipologia, età, % vol, uso, fornitore)
+// e, se qty>0, i pezzi: uscita qui (record t:"t" negativo), entrata al ricevente (t:"t" positivo).
+// Prezzi di vendita restano di ogni locale. Costo-neutro: niente spesa acquisti, niente consumo.
 const _barTfId = key => { let x=5381; for(const ch of String(key)) x=((x<<5)+x+ch.charCodeAt(0))>>>0; return "b"+x.toString(36); };
-function _barTfProdotti(){ return _barProdotti().map(p=>({...p, tfId:_barTfId(p.key)})); }
-function _barSchedaLine(p){
+function _barTfProdotti(){
+  const prods = _barProdotti(), ix = _barIndex(prods), t = today();
+  return prods.map(p=>({...p, tfId:_barTfId(p.key), giacTf: p.inArrivo? 0 : Math.max(0, Math.floor(_barGiac(ix.get(p.id),t).g+1e-9))}));
+}
+function _barSchedaLine(p, qty){
   return { cat:p.cat, nome:p.nome, produttore:p.produttore||"", formato:parseFloat(p.formato)||0, tipo:p.tipo||"",
-    eta:p.eta||"", gradazione:p.gradazione||"", uso:_barCock(p)?"cocktail":"vendita", fornitore:p.fornitore||"", qty:0 };
+    eta:p.eta||"", gradazione:p.gradazione||"", uso:_barCock(p)?"cocktail":"vendita", fornitore:p.fornitore||"",
+    qty:Math.max(0,parseInt(qty)||0), costoNet:Math.round((parseFloat(p.costoNet)||0)*10000)/10000 };
+}
+function _barTfRicevuto(transferId){ return !!transferId && bar.some(x=>x.t==="t" && !x.deleted && x.transferId===transferId && (parseFloat(x.pz)||0)>0); }
+// Uscita: righe [{p, line}] con line.qty>0. Registra e salva subito.
+async function _barTfUscita(righe, meta){
+  const ts = Date.now();
+  righe.forEach(({p,line})=>{
+    const q = parseInt(line.qty)||0; if(q<=0) return;
+    bar.push({ id:uid(), t:"t", ts, data:meta.data, pid:_barEnsure(p), pz:-q, transferId:meta.transferId,
+      controparte:meta.dest||"", note:meta.note||"", line });
+  });
+  await _barSave();
+}
+// Entrata: crea le schede mancanti, poi carica i pezzi. Idempotente per transferId.
+async function _barTfEntrata(man){
+  if(_barTfRicevuto(man.transferId)) return { gia:true, nuove:0, presenti:0, completate:0, pz:0 };
+  const r = await _barImportaSchede(man.lines);
+  const byKey = new Map(_barProdotti().map(p=>[p.key,p]));
+  const ts = Date.now(), data = today();
+  let pz = 0;
+  (man.lines||[]).forEach(l=>{
+    const q = parseInt(l.qty)||0; if(q<=0 || !l || !l.nome) return;
+    const p = byKey.get(_barKey(l.produttore, l.nome, parseFloat(l.formato)||0)); if(!p) return;
+    bar.push({ id:uid(), t:"t", ts, data, pid:_barEnsure(p), pz:q, transferId:man.transferId,
+      controparte:man.from||"", note:man.note||"", line:l });
+    pz += q;
+  });
+  if(pz) await _barSave();
+  return { ...r, gia:false, pz };
+}
+// Storico: gruppi nello stesso formato di _tfHistory (manager.js)
+function _barTfHistory(){
+  const prods = new Map(_barProdotti().map(p=>[p.id,p])), g = new Map();
+  bar.forEach(x=>{
+    if(x.t!=="t" || x.deleted) return;
+    const q = parseFloat(x.pz)||0; if(!q) return;
+    const dir = q<0? "out" : "in", k = x.transferId+"|"+dir+"|bar";
+    if(!g.has(k)) g.set(k,{ key:k, transferId:x.transferId, dir, mode:"bar", data:x.data||"", ts:x.ts||0, controparte:x.controparte||"", note:x.note||"", lines:[], tot:0 });
+    const grp = g.get(k), p = prods.get(x.pid), l = x.line||{};
+    grp.lines.push({ movId:x.id, wineId:x.pid, nome:l.nome||p?.nome||"", produttore:l.produttore||p?.produttore||"", annata:"", qty:Math.abs(q), tLine:{...l, qty:Math.abs(q)} });
+    grp.tot += Math.abs(q);
+  });
+  return [...g.values()];
 }
 async function _barImportaSchede(lines){
   let nuove=0, presenti=0, completate=0;
