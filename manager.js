@@ -11808,7 +11808,7 @@ function _tfResults(){
   });
   return out.slice(0,80);
 }
-function _tfBarItem(p){ return {id:p.tfId,nome:p.nome,produttore:p.produttore||"",annata:"",regione:_barCatLbl(p.cat),sku:"",giacenza:0,_bar:p}; }
+function _tfBarItem(p){ return {id:p.tfId,nome:p.nome,produttore:p.produttore||"",annata:"",regione:_barCatLbl(p.cat),sku:"",giacenza:parseInt(p.giacTf)||0,_bar:p}; }
 function _tfItem(id){
   if(_tfMeta.mode==="bar"){ const p=(typeof _barTfProdotti==="function"?_barTfProdotti():[]).find(x=>x.tfId===id); return p?_tfBarItem(p):null; }
   return wines.find(x=>x.id===id);
@@ -11843,7 +11843,7 @@ function _tfAddIds(ids){
 }
 function _tfSetQty(id,v){
   const l=_tfCart.find(x=>x.wineId===id); if(!l) return;
-  const w=wines.find(x=>x.id===id); const g=parseInt(w?.giacenza)||0;
+  const w=_tfItem(id); const g=parseInt(w?.giacenza)||0;
   let q=parseInt(v)||0; if(q<0)q=0; if(q>g)q=g;
   l.qty=q; _tfRenderCart();
 }
@@ -11857,6 +11857,9 @@ function _tfMetaSet(k,v){ _tfMeta[k]=v; if(k==="dest") _tfSyncGenBtn(); }
 function _tfReady(){
   const scheda=_tfMeta.mode!=="bottiglie";
   if(!(_tfMeta.dest||"").trim() || !_tfCart.length) return false;
+  if(_tfMeta.mode==="bar"){ // pezzi opzionali: 0 = solo scheda
+    return _tfCart.every(l=>{ const g=parseInt(_tfItem(l.wineId)?.giacenza)||0, q=parseInt(l.qty)||0; return q>=0 && q<=g; });
+  }
   if(scheda) return true;
   let tot=0;
   for(const l of _tfCart){
@@ -11876,6 +11879,7 @@ function _tfSyncGenBtn(){
 // ── STORICO (derivato dai movimenti, nessuna tabella aggiuntiva) ─────────────
 function _tfHistory(){
   const g=new Map();
+  if(typeof _barTfHistory==="function") _barTfHistory().forEach(x=>g.set(x.key,x));
   movements.forEach(m=>{
     if(!_tfIsTransfer(m)) return;
     const dir=m.tipo==="trasferimento-uscita"?"out":"in";
@@ -11971,7 +11975,7 @@ function _tfResultsHtml(){
         <div style="font-size:13px;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(w.nome)}${w.annata?` <span style="color:var(--amber)">${h(w.annata)}</span>`:""}</div>
         <div style="font-size:12px;color:var(--txt3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(w.produttore||"—")}${w.regione?" · "+h(w.regione):""}${w.sku?" · "+h(w.sku):""}</div>
       </div>
-      <div style="font-size:12px;color:var(--txt2);white-space:nowrap">${_tfMeta.mode==="bar"?"":g+"bt"}${inCart?` <span style="color:#5AC8FA">· ${_tfMeta.mode==="bar"?"":inCart.qty+" "}in invio</span>`:""}</div>
+      <div style="font-size:12px;color:var(--txt2);white-space:nowrap">${_tfMeta.mode==="bar"?g+"pz":g+"bt"}${inCart?` <span style="color:#5AC8FA">· ${inCart.qty+" "}in invio</span>`:""}</div>
       <button class="btn-outline btn-sm" style="padding:3px 9px" onclick="_tfAddOne('${w.id}')">＋</button>
     </div>`;
   }).join("");
@@ -12019,24 +12023,26 @@ function _tfCartHtml(){
   const head=`<div style="font-size:12px;letter-spacing:.25em;text-transform:uppercase;color:var(--txt2);margin-bottom:8px">${ic("box")} Invio in preparazione</div>`+modeSw;
   if(!_tfCart.length) return head+`<div style="font-size:12px;color:var(--txt4)">Nessuna referenza nell'invio. Cerca qui sopra e aggiungi con ＋ o in blocco.</div>`;
   let tot=0, err=false;
+  const isBar=_tfMeta.mode==="bar";
   const rows=_tfCart.map(l=>{
     const w=_tfItem(l.wineId);
     const g=parseInt(w?.giacenza)||0, q=parseInt(l.qty)||0;
     if(!scheda){ tot+=q; if(q<=0||q>g) err=true; }
-    const qtyCell=scheda?`<span style="font-size:12px;padding:2px 8px;border:1px solid #3a86a8;color:#5AC8FA;white-space:nowrap">${ic("file")} scheda</span>`:`<button class="btn-outline btn-sm" style="padding:2px 7px" onclick="_tfStepQty('${l.wineId}',-1)">−</button><input class="form-input" type="number" min="1" max="${g}" step="1" value="${q}" onfocus="this.select()" oninput="_tfSetQtySoft('${l.wineId}',this.value)" onchange="_tfSetQty('${l.wineId}',this.value)" style="width:64px;display:inline-block;text-align:center;margin:0 4px"><button class="btn-outline btn-sm" style="padding:2px 7px" onclick="_tfStepQty('${l.wineId}',1)">＋</button>`;
+    if(isBar){ tot+=q; if(q<0||q>g) err=true; }
+    const qtyCell=(scheda&&!isBar)?`<span style="font-size:12px;padding:2px 8px;border:1px solid #3a86a8;color:#5AC8FA;white-space:nowrap">${ic("file")} scheda</span>`:`<button class="btn-outline btn-sm" style="padding:2px 7px" onclick="_tfStepQty('${l.wineId}',-1)">−</button><input class="form-input" type="number" min="${isBar?0:1}" max="${g}" step="1" value="${q}" onfocus="this.select()" oninput="_tfSetQtySoft('${l.wineId}',this.value)" onchange="_tfSetQty('${l.wineId}',this.value)" style="width:64px;display:inline-block;text-align:center;margin:0 4px"><button class="btn-outline btn-sm" style="padding:2px 7px" onclick="_tfStepQty('${l.wineId}',1)">＋</button>`;
     return `<tr>
       <td style="padding:6px 8px">${h(w?.nome||"?")}${w?.annata?` <span style="color:var(--amber)">${h(w.annata)}</span>`:""}<div style="font-size:12px;color:var(--txt3)">${h(w?.produttore||"")}</div></td>
-      <td class="r" style="padding:6px 8px;color:var(--txt3);white-space:nowrap">${_tfMeta.mode==="bar"?h(w?.regione||""):g+"bt"}</td>
+      <td class="r" style="padding:6px 8px;color:var(--txt3);white-space:nowrap">${isBar?h(w?.regione||"")+" · "+g+"pz":g+"bt"}</td>
       <td class="r" style="padding:6px 8px;white-space:nowrap">${qtyCell}</td>
       <td class="c" style="padding:6px 8px"><button class="btn-outline btn-sm" style="padding:2px 8px;border-color:rgba(255,69,58,.4);color:#FF6B6B" onclick="_tfRemove('${l.wineId}')">${ic("x")}</button></td>
     </tr>`;
   }).join("");
   const ready=_tfReady();
-  const footer=scheda?`${_tfCart.length} schede · <b style="color:#5AC8FA">nessuno spostamento di giacenza</b> · clona la referenza completa`:(err?"Quantità non valida su una o più righe (max = giacenza).":`${_tfCart.length} referenze · <b style="color:#5AC8FA">${tot}bt</b> · costo lotti trasferito invariato (costo-neutro)`);
+  const footer=isBar?(err?"Quantità non valida su una o più righe (max = giacenza di oggi).":`${_tfCart.length} prodotti · <b style="color:#5AC8FA">${tot}pz</b> · 0 pezzi = invia solo la scheda · costo-neutro`):scheda?`${_tfCart.length} schede · <b style="color:#5AC8FA">nessuno spostamento di giacenza</b> · clona la referenza completa`:(err?"Quantità non valida su una o più righe (max = giacenza).":`${_tfCart.length} referenze · <b style="color:#5AC8FA">${tot}bt</b> · costo lotti trasferito invariato (costo-neutro)`);
   return head+`
     <table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead><tr style="font-size:11px;letter-spacing:.15em;text-transform:uppercase;color:var(--txt4);border-bottom:1px solid var(--border)">
-        <th style="text-align:left;padding:4px 8px">Referenza</th><th class="r" style="padding:4px 8px">Disp.</th><th class="r" style="padding:4px 8px">${scheda?"Tipo":"Qtà invio"}</th><th style="width:40px"></th></tr></thead>
+        <th style="text-align:left;padding:4px 8px">Referenza</th><th class="r" style="padding:4px 8px">Disp.</th><th class="r" style="padding:4px 8px">${(scheda&&!isBar)?"Tipo":"Qtà invio"}</th><th style="width:40px"></th></tr></thead>
       <tbody>${rows}</tbody>
     </table>
     <div class="form-grid g2" style="margin-top:14px">
@@ -12052,7 +12058,7 @@ function _tfCartHtml(){
       <div style="font-size:12px;color:${err?"#FF453A":"var(--txt3)"}">${footer}</div>
       <div style="display:flex;gap:8px">
         <button class="btn-outline btn-sm" onclick="_tfClearCart()">Svuota</button>
-        <button class="btn-primary" id="tf-genera" style="${ready?"":"opacity:.4;pointer-events:none"}" onclick="_tfGenera()">${scheda?ic("file")+" Genera manifesto schede":ic("box")+" Genera manifesto"}</button>
+        <button class="btn-primary" id="tf-genera" style="${ready?"":"opacity:.4;pointer-events:none"}" onclick="_tfGenera()">${(scheda&&!(isBar&&tot>0))?ic("file")+" Genera manifesto schede":ic("box")+" Genera manifesto"}</button>
       </div>
     </div>`;
 }
@@ -12093,17 +12099,27 @@ function _tfGenera(){
   const data=_tfMeta.data||today();
   const note=(_tfMeta.note||"").trim();
   if(_tfMeta.mode==="bar"){
-    const lines=[];
+    const lines=[], righe=[];
     for(const l of _tfCart){
       const w=_tfItem(l.wineId);
       if(!w){ notify("Prodotto non trovato, rimuovilo dall'invio","err"); return; }
-      lines.push(_barSchedaLine(w._bar));
+      const q=parseInt(l.qty)||0, g=parseInt(w.giacenza)||0;
+      if(q<0||q>g){ notify(`Giacenza insufficiente su ${w.nome} (${g} disponibili)`,"err"); return; }
+      const line=_barSchedaLine(w._bar,q);
+      lines.push(line); righe.push({p:w._bar,line});
     }
-    const manifest={v:TRANSFER_MANIFEST_V,type:"cantina-transfer",mode:"bar",transferId:uid(),
+    const transferId=uid();
+    const tot=lines.reduce((s,l)=>s+(parseInt(l.qty)||0),0);
+    const manifest={v:TRANSFER_MANIFEST_V,type:"cantina-transfer",mode:"bar",transferId,
       from:NOME_LOCALE,fromDbUser:_effectiveDbUser(),dest,data,note,lines};
-    _tfCart=[]; _tfMeta={dest:"",data:today(),note:"",mode:"bar"}; _tfSel.clear(); _tfQ="";
-    notify(`${lines.length} schede bar pronte per ${dest}`);
-    render(); _tfShowManifesto(manifest); return;
+    const fine=()=>{
+      _tfCart=[]; _tfMeta={dest:"",data:today(),note:"",mode:"bar"}; _tfSel.clear(); _tfQ="";
+      notify(tot?`Trasferimento registrato: ${tot}pz → ${dest}`:`${lines.length} schede bar pronte per ${dest}`);
+      render(); _tfShowManifesto(manifest);
+    };
+    if(tot>0) _barTfUscita(righe,{transferId,dest,data,note}).then(fine);
+    else fine();
+    return;
   }
   if(_tfMeta.mode==="scheda"){
     const lines=[];
@@ -12155,7 +12171,7 @@ function _tfGenera(){
 function _tfManifestFromGroup(g){
   const lines=g.lines.map(l=>l.tLine).filter(Boolean);
   if(!lines.length) return null;
-  return {v:TRANSFER_MANIFEST_V,type:"cantina-transfer",transferId:g.transferId,
+  return {v:TRANSFER_MANIFEST_V,type:"cantina-transfer",...(g.mode?{mode:g.mode}:{}),transferId:g.transferId,
     from:NOME_LOCALE,fromDbUser:_effectiveDbUser(),dest:g.controparte||"",data:g.data||today(),note:g.note||"",lines};
 }
 function _tfShowManifestoGroup(key){
@@ -12169,7 +12185,8 @@ function _tfShowManifesto(manifest){
   const json=JSON.stringify(manifest,null,2);
   const b64=_b64EncodeUtf8(json);
   const tot=manifest.lines.reduce((s,l)=>s+(parseInt(l.qty)||0),0);
-  const isScheda=manifest.mode==="scheda"||manifest.mode==="bar";
+  const isScheda=manifest.mode==="scheda"||(manifest.mode==="bar"&&!tot);
+  const un=manifest.mode==="bar"?"pz":"bt";
   const isOrdine=manifest.type==="cantina-order";
   const fname=`trasferimento_${(NOME_LOCALE||"cantina").replace(/[^a-z0-9]+/gi,"-").toLowerCase()}_${String(manifest.transferId).slice(0,8)}.json`;
   document.getElementById("man-backdrop")?.remove();
@@ -12181,8 +12198,8 @@ function _tfShowManifesto(manifest){
       <div class="modal-header"><h2>${ic("checkCircle")} Manifesto pronto</h2>
         <button style="font-size:18px;color:var(--txt3)" onclick="document.getElementById('man-backdrop').remove()">${ic("x")}</button></div>
       <div class="modal-body">
-        <div style="font-size:13px;color:var(--txt2);margin-bottom:10px">${isOrdine?`${ic("cart")} Ordine <b>${h(manifest.ordine?.fornitore||"")}</b> · `:""}${manifest.lines.length} referenze · ${isScheda?"solo schede · nessuna bottiglia":tot+"bt"}${isOrdine?" da ordinare":""} → <b>${h(manifest.dest||"destinazione")}</b>. Consegna questo codice al locale ricevente (incolla in <b>Ricevi</b>) oppure scarica il file.</div>
-        <div style="max-height:130px;overflow:auto;border:1px solid var(--border);margin-bottom:10px">${manifest.lines.map(l=>`<div style="padding:4px 8px;border-bottom:1px solid var(--border);font-size:12px">${isScheda?ic("file"):`${parseInt(l.qty)||0}bt`} · <b>${h(l.nome)}</b>${l.annata?" "+h(l.annata):""} — ${h(l.produttore||"")}</div>`).join("")}</div>
+        <div style="font-size:13px;color:var(--txt2);margin-bottom:10px">${isOrdine?`${ic("cart")} Ordine <b>${h(manifest.ordine?.fornitore||"")}</b> · `:""}${manifest.lines.length} referenze · ${isScheda?"solo schede · nessuna bottiglia":tot+un}${isOrdine?" da ordinare":""} → <b>${h(manifest.dest||"destinazione")}</b>. Consegna questo codice al locale ricevente (incolla in <b>Ricevi</b>) oppure scarica il file.</div>
+        <div style="max-height:130px;overflow:auto;border:1px solid var(--border);margin-bottom:10px">${manifest.lines.map(l=>`<div style="padding:4px 8px;border-bottom:1px solid var(--border);font-size:12px">${(isScheda||!(parseInt(l.qty)>0))?ic("file"):`${parseInt(l.qty)||0}${un}`} · <b>${h(l.nome)}</b>${l.annata?" "+h(l.annata):""} — ${h(l.produttore||"")}</div>`).join("")}</div>
         <textarea id="man-b64" readonly class="form-input" style="width:100%;height:110px;font-family:monospace;font-size:12px;resize:vertical" onclick="this.select()">${b64}</textarea>
         <div style="font-size:12px;color:var(--txt4);margin-top:6px">transferId: ${h(manifest.transferId)}</div>
       </div>
@@ -12310,18 +12327,22 @@ function _tfRicevPreview(){
   if(man.mode==="bar"){
     const self=man.fromDbUser && man.fromDbUser===_effectiveDbUser();
     const ok=typeof _barImportaSchede==="function";
+    const totPz=man.lines.reduce((s,l)=>s+(parseInt(l.qty)||0),0);
+    const dupBar=totPz>0 && typeof _barTfRicevuto==="function" && _barTfRicevuto(man.transferId);
     const keys=new Set(ok?_barProdotti().map(p=>p.key):[]);
     const rows=man.lines.map(l=>{
       const known=keys.has(_barKey(l.produttore,l.nome,l.formato));
-      return `<div style="padding:4px 0;border-bottom:1px solid var(--border)">${ok?_barCatDot(l.cat):""}<b>${h(l.nome)}</b> — ${h(l.produttore||"")}${l.formato?" · "+h(String(l.formato))+" L":""} <span style="color:${known?"var(--txt4)":"#30D158"};font-size:12px">${known?"· già presente":"· nuova scheda bar"}</span></div>`;
+      const q=parseInt(l.qty)||0;
+      return `<div style="padding:4px 0;border-bottom:1px solid var(--border)">${ok?_barCatDot(l.cat):""}${q>0?q+"pz · ":""}<b>${h(l.nome)}</b> — ${h(l.produttore||"")}${l.formato?" · "+h(String(l.formato))+" L":""} <span style="color:${known?"var(--txt4)":"#30D158"};font-size:12px">${known?"· già presente":"· nuova scheda bar"}</span></div>`;
     }).join("");
     if(el) el.innerHTML=`
-      <div style="margin-bottom:8px">${ic("file")} Schede bar · da <b>${h(man.from||"?")}</b> · ${h(_fmtDataIT(man.data||""))} · ${man.lines.length} prodotti · nessuna giacenza${man.note?" · "+h(man.note):""}</div>
+      <div style="margin-bottom:8px">${ic("file")} Bar · da <b>${h(man.from||"?")}</b> · ${h(_fmtDataIT(man.data||""))} · ${man.lines.length} prodotti · ${totPz?`<b>${totPz}pz</b>`:"nessuna giacenza"}${man.note?" · "+h(man.note):""}</div>
       ${rows}
-      <div style="margin-top:8px;font-size:12px;color:var(--txt4)">Prezzi di vendita e costi restano quelli di questo locale: arrivano solo le schede.</div>
+      <div style="margin-top:8px;font-size:12px;color:var(--txt4)">Prezzi di vendita restano quelli di questo locale.${totPz?" I pezzi entrano in giacenza bar oggi, senza contare come acquisto.":" Arrivano solo le schede."}</div>
+      ${dupBar?`<div style="margin-top:10px;color:#fb923c">${ic("alert")} Trasferimento già ricevuto (transferId ${h(String(man.transferId).slice(0,8))}) — reimportazione bloccata</div>`:""}
       ${ok?"":`<div style="margin-top:10px;color:#FF453A">${ic("alert")} Modulo Bar non disponibile su questo locale</div>`}
       ${self?`<div style="margin-top:10px;color:#FF453A">${ic("alert")} Manifesto generato da questa stessa cantina</div>`:""}`;
-    enable(ok && !self); return;
+    enable(ok && !self && !dupBar); return;
   }
   if(man.mode==="scheda"){
     const self=man.fromDbUser && man.fromDbUser===_effectiveDbUser();
@@ -12359,10 +12380,13 @@ function _tfConfermaRicevi(){
   if(man.type==="cantina-order"){ _ordImportaManifesto(man); return; }
   if(man.mode==="bar"){
     if(typeof _barImportaSchede!=="function"){ notify("Modulo Bar non disponibile","err"); return; }
-    _barImportaSchede(man.lines).then(r=>{
+    const conPz=man.lines.some(l=>(parseInt(l.qty)||0)>0);
+    (conPz? _barTfEntrata(man) : _barImportaSchede(man.lines)).then(r=>{
+      if(r.gia){ notify("Trasferimento già ricevuto","err"); return; }
       const ta=document.getElementById("tf-ricev"); if(ta) ta.value="";
       const coda=(r.presenti?` · ${r.presenti} già presenti`:"")+(r.completate?` · ${r.completate} completate`:"");
-      notify(r.nuove||r.completate? `${r.nuove} schede bar create${coda}` : `Nessuna scheda nuova: ${r.presenti} già presenti`);
+      if(r.pz) notify(`Ricevuti ${r.pz}pz bar da ${man.from||"?"}${r.nuove?` · ${r.nuove} schede nuove`:""}`);
+      else notify(r.nuove||r.completate? `${r.nuove} schede bar create${coda}` : `Nessuna scheda nuova: ${r.presenti} già presenti`);
       render();
     });
     return;
@@ -12443,7 +12467,7 @@ function _tfHistHtml(){
     const det=open?`<div style="margin-top:8px;border-top:1px solid var(--border)">
         ${g.lines.map(l=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid var(--border);font-size:12px">
           <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${h(l.nome)}${l.annata?` <span style="color:var(--amber)">${h(l.annata)}</span>`:""} <span style="color:var(--txt3)">${h(l.produttore||"")}</span></span>
-          <span style="color:${col};white-space:nowrap">${out?"−":"+"}${l.qty}bt</span></div>`).join("")}
+          <span style="color:${col};white-space:nowrap">${out?"−":"+"}${l.qty}${g.mode==="bar"?"pz":"bt"}</span></div>`).join("")}
         <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <span style="font-size:12px;color:var(--txt4)">ID ${h(String(g.transferId).slice(0,8))}</span>
           ${out?`<button class="btn-outline btn-sm" style="padding:2px 8px;font-size:12px" onclick="_tfShowManifestoGroup('${g.key}')">${ic("clipboard")} Rivedi manifesto</button>`:""}
@@ -12454,7 +12478,7 @@ function _tfHistHtml(){
           <div style="font-size:13px;color:var(--txt)"><span style="color:${col}">${out?ic("upload")+" Inviato a":ic("inbox")+" Ricevuto da"}</span> <b>${h(g.controparte||"—")}</b></div>
           <div style="font-size:12px;color:var(--txt3)">${h(_fmtDataIT(g.data))} · ${g.lines.length} referenze${g.note?" · "+h(g.note):""}</div>
         </div>
-        <div style="font-family:'Montserrat',sans-serif;font-size:1.05rem;color:${col};white-space:nowrap">${out?"−":"+"}${g.tot}bt <span style="font-size:12px;color:var(--txt4)">${open?"▲":"▼"}</span></div>
+        <div style="font-family:'Montserrat',sans-serif;font-size:1.05rem;color:${col};white-space:nowrap">${out?"−":"+"}${g.tot}${g.mode==="bar"?"pz":"bt"} <span style="font-size:12px;color:var(--txt4)">${open?"▲":"▼"}</span></div>
       </div>${det}</div>`;
   }).join("");
 }
